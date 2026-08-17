@@ -1,17 +1,14 @@
 .env
 .env.*
 !.env.example
-
 venv/
 .venv/
 __pycache__/
 *.py[cod]
-
 aivish_data/
 data/
 logs/
 *.log
-
 .DS_Store
 .vscode/
 .idea/
