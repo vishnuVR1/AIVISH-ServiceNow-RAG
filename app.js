@@ -17,7 +17,7 @@ function escapeHtml(value) {
 }
 
 function addMessage(role, text, details = null) {
-  emptyState?.remove();
+  document.querySelector('#emptyState')?.remove();
   const row = document.createElement('article');
   row.className = `message ${role}`;
   const bubble = document.createElement('div');
