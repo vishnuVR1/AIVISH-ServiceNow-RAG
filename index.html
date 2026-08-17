@@ -1,39 +1,103 @@
+
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AIVISH · Interactive RAG</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AIVISH | ServiceNow + AEM RAG</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar" id="sidebar">
-      <div class="brand">AIVISH</div>
-      <button class="new-search" id="newSearch">＋ New Search</button>
-      <h2>Chat history</h2>
-      <div id="historyList" class="history-list"></div>
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="hamburgerBtn" class="icon-button" aria-label="Open menu">☰</button>
+        <button id="newSearchBtn" class="new-search-button" type="button" title="Start a new search">
+          <span class="new-search-icon">＋</span>
+          <span>New Search</span>
+        </button>
+      </div>
+
+      <div class="brand">
+        <div class="brand-name">AIVISH</div>
+        <div class="brand-subtitle">ServiceNow + AEM Incident RAG</div>
+      </div>
+
+      <div class="connection-pill">
+        <span class="status-dot"></span>
+        <span id="backendStatus">Checking</span>
+      </div>
+    </header>
+
+    <aside id="sidePanel" class="side-panel" aria-label="AIVISH controls">
+      <div class="panel-header">
+        <h2>AIVISH Controls</h2>
+        <button id="closePanelBtn" class="close-button" aria-label="Close menu">×</button>
+      </div>
+
+      <section class="panel-section">
+        <h3>ServiceNow Sync</h3>
+        <p>Pull recent incidents from the ServiceNow instance configured in the Python backend.</p>
+        <label for="syncLimit">Incident limit</label>
+        <input id="syncLimit" type="number" value="200" min="1" max="10000">
+        <label for="daysBack">Days back</label>
+        <input id="daysBack" type="number" value="90" min="1" max="3650">
+        <button id="syncBtn" class="primary-button">Sync ServiceNow</button>
+      </section>
+
+      <section class="panel-section">
+        <h3>AEM Knowledge Base</h3>
+        <p>Place PDF, DOCX, TXT, or Markdown files in the local <code>aem_docs</code> folder.</p>
+        <label for="docsFolder">Folder on backend machine</label>
+        <input id="docsFolder" type="text" value="aem_docs">
+        <button id="ingestBtn" class="primary-button">Ingest AEM Documents</button>
+      </section>
+
+      <section class="panel-section">
+        <h3>Index Status</h3>
+        <p>ServiceNow incidents indexed: <strong id="incidentCount">0</strong></p>
+        <p>AEM document chunks indexed: <strong id="documentCount">0</strong></p>
+        <button id="healthBtn" class="secondary-button">Refresh Status</button>
+      </section>
+
+      <section class="panel-section">
+        <h3>History</h3>
+        <ul id="historyList" class="history-list"></ul>
+      </section>
     </aside>
-    <main class="chat-layout">
-      <header class="topbar">
-        <button class="icon-button" id="menuButton" aria-label="Toggle menu">☰</button>
-        <div><strong>AIVISH Assistant</strong><small>AEM + ServiceNow knowledge</small></div>
-        <span class="status-dot" title="Read-only assistant"></span>
-      </header>
-      <section class="chat-scroll" id="chatScroll">
-        <div id="messages" class="messages">
-          <div class="empty-state" id="emptyState">
-            <h1>Ask AIVISH</h1>
-            <p>Ask about AEM procedures, ServiceNow incidents, publishing, authoring, or troubleshooting.</p>
-          </div>
+    <div id="overlay" class="overlay"></div>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="eyebrow">LOCAL RETRIEVAL-AUGMENTED GENERATION</div>
+        <h1>Resolve incidents with <span>AIVISH</span></h1>
+        <p>Search ServiceNow incident history and AEM guidance using natural language.</p>
+      </section>
+
+      <section class="search-section">
+        <div class="search-box">
+          <input id="searchInput" type="search" placeholder="Ask about an incident, AEM component, error, or resolution..." autocomplete="off">
+          <button id="searchBtn" class="search-button" aria-label="Search">⌕</button>
+        </div>
+        <div class="quick-chips">
+          <button class="chip" data-query="Show recently opened high-priority incidents">High-priority incidents</button>
+          <button class="chip" data-query="How should I troubleshoot an AEM component issue?">AEM troubleshooting</button>
+          <button class="chip" data-query="Find similar incidents and their resolutions">Similar resolutions</button>
         </div>
       </section>
-      <form class="composer" id="chatForm">
-        <textarea id="messageInput" rows="1" placeholder="Ask a question about AEM or ServiceNow..." required></textarea>
-        <button class="send-button" type="submit" id="sendButton">Send</button>
-      </form>
+
+      <section class="metrics">
+        <div class="metric-card"><span>Queries this session</span><strong id="queryCount">0</strong></div>
+        <div class="metric-card"><span>Incidents indexed</span><strong id="incidentMetric">Local</strong></div>
+        <div class="metric-card"><span>Knowledge sources</span><strong id="documentMetric">ServiceNow + AEM</strong></div>
+      </section>
+
+      <div id="loading" class="loading hidden"><span class="spinner"></span>AIVISH is retrieving context and generating an answer...</div>
+      <div id="statusMessage" class="status-message"></div>
+      <section id="resultsArea" class="results-area"></section>
     </main>
   </div>
-  <script src="/static/app.js"></script>
+
+  <script src="app.js"></script>
 </body>
 </html>
