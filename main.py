@@ -7,12 +7,14 @@ The application has four main responsibilities:
 3. Store embeddings and metadata in a local FAISS index.
 4. Retrieve relevant context and ask Ollama to generate a grounded answer.
 
-The API is intentionally read-heavy. The sync and ingestion endpoints rebuild
-one source type at a time, while the query endpoint searches both source types.
+The backend also derives metadata from the AEM folder hierarchy and uses
+query-time metadata preferences with a broad-search fallback. The API response
+shape remains compatible with the existing green UI.
 """
 
 import os
 import pickle
+import re
 from pathlib import Path
 from datetime import datetime, timedelta
 
@@ -27,7 +29,6 @@ from sentence_transformers import SentenceTransformer
 from pypdf import PdfReader
 import docx
 
-# Load configuration from .env without putting credentials into source control.
 load_dotenv()
 
 SN_INSTANCE = os.getenv("SN_INSTANCE", "")
@@ -36,8 +37,6 @@ SN_PASSWORD = os.getenv("SN_PASSWORD", "")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.1")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
 
-# Resolve paths relative to this file so the project works no matter where it
-# was cloned. The generated index is local machine data, not source code.
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "aivish_data"
 DATA_DIR.mkdir(exist_ok=True)
@@ -49,34 +48,54 @@ SKILL_PATH = BASE_DIR / "skill.md"
 
 
 def load_skill():
-    # Load the human-readable operating instructions without failing backend
-    # startup if the optional skill file is temporarily unavailable.
     try:
         return SKILL_PATH.read_text(encoding="utf-8")
     except OSError:
         return ""
 
 
-# Load the skill once at startup. It is included in each Ollama prompt while
-# the API response structure and existing UI remain unchanged.
 SKILL = load_skill()
 
-# This compact embedding model is used for both documents and user questions.
-# Both must use the same model so their vectors can be compared meaningfully.
 EMBED_MODEL_NAME = "all-MiniLM-L6-v2"
 embedder = SentenceTransformer(EMBED_MODEL_NAME)
 EMBED_DIM = embedder.get_sentence_embedding_dimension()
-
-# Overlapping chunks preserve context when an important sentence crosses a
-# chunk boundary. These values balance retrieval quality and index size.
 CHUNK_SIZE = 800
 CHUNK_OVERLAP = 150
 
-app = FastAPI(title="AIVISH RAG Backend")
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
+KNOWN_DOMAINS = {
+    "foundation", "sites", "assets", "forms", "analytics", "development",
+    "delivery", "operations", "incidents", "releases", "reference"
+}
+DOMAIN_ALIASES = {
+    "site": "sites",
+    "content fragment": "sites",
+    "content fragments": "sites",
+    "asset": "assets",
+    "dam": "assets",
+    "form": "forms",
+    "dispatch": "delivery",
+    "dispatcher": "delivery",
+    "publish": "delivery",
+    "publishing": "delivery",
+    "incident": "incidents",
+    "incidents": "incidents",
+    "release": "releases",
+}
+TOPIC_ALIASES = {
+    "dispatcher": ["dispatcher", "caching", "cache"],
+    "publishing": ["publishing", "publish", "activation", "replication"],
+    "replication": ["replication", "activation", "publish"],
+    "components": ["component", "components", "core components"],
+    "templates": ["template", "templates", "editable template"],
+    "content-fragments": ["content fragment", "content fragments"],
+    "forms": ["form", "forms", "adaptive form", "submission"],
+    "metadata": ["metadata", "metadata schema", "metadata profile"],
+    "troubleshooting": ["troubleshoot", "troubleshooting", "error", "issue", "problem"],
+    "release-notes": ["release", "release notes", "deployment", "change"],
+}
 
-# The original UI is served from port 5500 and calls this API on port 8000.
-# Both localhost spellings are allowed because browsers treat hostnames as
-# different origins even when they refer to the same computer.
+app = FastAPI(title="AIVISH RAG Backend")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5500", "http://localhost:5500"],
@@ -87,27 +106,21 @@ app.add_middleware(
 
 
 class QueryRequest(BaseModel):
-    """Payload accepted by the natural-language query endpoint."""
-
     query: str
     top_k: int = 6
 
 
 class SyncRequest(BaseModel):
-    """Controls how many recent ServiceNow incidents are downloaded."""
-
     limit: int = 200
     days_back: int = 90
 
 
 class IngestDocsRequest(BaseModel):
-    """Identifies the local folder containing AEM source documents."""
-
     folder: str = "aem_docs"
 
 
 class VectorStore:
-    """Small FAISS wrapper that keeps vectors and source metadata together."""
+    """FAISS store with metadata-aligned vector filtering for the current POC."""
 
     def __init__(self):
         self.index = None
@@ -115,8 +128,6 @@ class VectorStore:
         self._load()
 
     def _load(self):
-        # Reuse an existing local index after a restart. If none exists, start
-        # with an empty cosine-similarity index.
         if INDEX_PATH.exists() and META_PATH.exists():
             self.index = faiss.read_index(str(INDEX_PATH))
             with open(META_PATH, "rb") as f:
@@ -126,15 +137,13 @@ class VectorStore:
             self.metadata = []
 
     def save(self):
-        # FAISS stores vectors separately from our metadata, so save both
-        # files together whenever the index changes.
         faiss.write_index(self.index, str(INDEX_PATH))
         with open(META_PATH, "wb") as f:
             pickle.dump(self.metadata, f)
 
     def replace_by_type(self, source_type, vectors, meta_list):
-        # A sync replaces only its own source type. For example, refreshing
-        # ServiceNow incidents leaves the AEM document vectors untouched.
+        # Reconstruct unaffected vectors so only the requested source type is
+        # replaced. This keeps ServiceNow vectors when AEM docs are re-ingested.
         keep_vectors = []
         keep_meta = []
         if self.index.ntotal > 0:
@@ -152,16 +161,53 @@ class VectorStore:
         self.metadata = keep_meta + meta_list
         self.save()
 
-    def search(self, query_vector, top_k=6):
-        # Return the highest-scoring metadata records for one embedded query.
+    @staticmethod
+    def _value_matches(actual, expected):
+        if expected is None:
+            return True
+        if isinstance(expected, (list, tuple, set)):
+            return str(actual).lower() in {str(value).lower() for value in expected}
+        return str(actual).lower() == str(expected).lower()
+
+    def matches_filters(self, metadata, filters):
+        if not filters:
+            return True
+        for field, expected in filters.items():
+            if expected in (None, [], ""):
+                continue
+            if not self._value_matches(metadata.get(field, ""), expected):
+                return False
+        return True
+
+    def search(self, query_vector, top_k=6, filters=None, preferred=None):
+        """Search filtered candidates, optionally boosting preferred metadata."""
         if self.index.ntotal == 0:
             return []
-        scores, ids = self.index.search(query_vector, top_k)
+
+        all_vectors = self.index.reconstruct_n(0, self.index.ntotal)
+        candidate_ids = [
+            index for index, metadata in enumerate(self.metadata)
+            if self.matches_filters(metadata, filters)
+        ]
+        if not candidate_ids:
+            return []
+
+        candidate_vectors = all_vectors[candidate_ids]
+        scores = candidate_vectors @ query_vector[0]
+        ranked = []
+        for position, score in enumerate(scores):
+            metadata = self.metadata[candidate_ids[position]]
+            adjusted_score = float(score)
+            if preferred:
+                for field, values in preferred.items():
+                    if self._value_matches(metadata.get(field, ""), values):
+                        adjusted_score += 0.03
+            ranked.append((adjusted_score, position))
+
+        ranked.sort(reverse=True)
         results = []
-        for score, idx in zip(scores[0], ids[0]):
-            if idx == -1 or idx >= len(self.metadata):
-                continue
-            item = dict(self.metadata[idx])
+        for score, position in ranked[:top_k]:
+            item = dict(self.metadata[candidate_ids[position]])
             item["_score"] = float(score)
             results.append(item)
         return results
@@ -173,26 +219,21 @@ class VectorStore:
         return sum(1 for meta in self.metadata if meta.get("_type") == source_type)
 
 
-# Loading the store once lets all API requests share the current local index.
 store = VectorStore()
 
 
 def normalize(vectors):
-    # Unit-length vectors make inner-product search behave like cosine
-    # similarity, which is useful for comparing text meaning.
     norms = np.linalg.norm(vectors, axis=1, keepdims=True)
     norms[norms == 0] = 1e-9
     return vectors / norms
 
 
 def embed_texts(texts):
-    # Use the same embedding model for source text and incoming questions.
     vectors = embedder.encode(texts, convert_to_numpy=True, show_progress_bar=False)
     return normalize(vectors.astype("float32"))
 
 
 def incident_to_text(incident):
-    # Combine the fields that are most useful when finding similar incidents.
     return (
         "Incident " + str(incident.get("number")) + ": " + str(incident.get("short_description", "")) + ". "
         "Description: " + str(incident.get("description", "")) + ". "
@@ -204,8 +245,6 @@ def incident_to_text(incident):
 
 
 def fetch_servicenow_incidents(limit=200, days_back=90):
-    # Pull recent incidents through the ServiceNow Table API. Credentials are
-    # read only from .env and never returned to the browser.
     if not (SN_INSTANCE and SN_USERNAME and SN_PASSWORD):
         raise RuntimeError("ServiceNow credentials missing. Set SN_INSTANCE, SN_USERNAME, SN_PASSWORD in .env")
 
@@ -223,7 +262,6 @@ def fetch_servicenow_incidents(limit=200, days_back=90):
 
 
 def extract_text_from_file(path):
-    # Convert supported document formats into plain text before chunking.
     suffix = path.suffix.lower()
     try:
         if suffix == ".pdf":
@@ -239,9 +277,27 @@ def extract_text_from_file(path):
     return ""
 
 
+def derive_document_metadata(path, folder_path):
+    relative_path = path.relative_to(folder_path)
+    parts = list(relative_path.parts)
+    domain = parts[0].lower() if len(parts) > 1 else "uncategorized"
+    topic = parts[1].lower() if len(parts) > 2 else "uncategorized"
+    subtopic = parts[2].lower() if len(parts) > 3 else "uncategorized"
+    return {
+        "relative_path": str(relative_path),
+        "domain": domain,
+        "topic": topic,
+        "subtopic": subtopic,
+        "file_format": path.suffix.lower().lstrip("."),
+        "document_type": "documentation",
+        "aem_version": "unknown",
+        "environment": "general",
+        "source_authority": "unknown",
+        "approval_status": "unclassified",
+    }
+
+
 def chunk_text(text, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
-    # Split long text into overlapping pieces so each retrieved result carries
-    # enough surrounding context for the LLM to answer correctly.
     text = text.strip()
     if not text:
         return []
@@ -254,16 +310,13 @@ def chunk_text(text, chunk_size=CHUNK_SIZE, overlap=CHUNK_OVERLAP):
 
 
 def ingest_documents_from_folder(folder):
-    # Resolve relative paths from the project directory, not the caller's
-    # current terminal directory. This makes the UI and startup script agree.
     folder_path = Path(folder)
     if not folder_path.is_absolute():
         folder_path = BASE_DIR / folder_path
     if not folder_path.exists():
         raise RuntimeError("Folder not found: " + str(folder_path))
 
-    supported = {".pdf", ".docx", ".txt", ".md"}
-    files = [path for path in folder_path.rglob("*") if path.suffix.lower() in supported]
+    files = [path for path in folder_path.rglob("*") if path.suffix.lower() in SUPPORTED_EXTENSIONS]
     if not files:
         return {"ingested_files": 0, "chunks": 0, "message": "No supported documents found."}
 
@@ -271,46 +324,117 @@ def ingest_documents_from_folder(folder):
     all_meta = []
     for path in files:
         chunks = chunk_text(extract_text_from_file(path))
+        base_metadata = derive_document_metadata(path, folder_path)
         for index, chunk in enumerate(chunks):
             all_chunks.append(chunk)
-            all_meta.append({"_type": "document", "source_file": path.name, "chunk_index": index, "content": chunk})
+            all_meta.append({
+                "_type": "document",
+                "source_file": path.name,
+                "chunk_index": index,
+                "content": chunk,
+                **base_metadata,
+            })
 
     if not all_chunks:
         return {"ingested_files": len(files), "chunks": 0, "message": "Files found but no extractable text."}
 
-    # Replace old document chunks so removing or editing a source file does not
-    # leave stale text in the searchable index.
     store.replace_by_type("document", embed_texts(all_chunks), all_meta)
     return {"ingested_files": len(files), "chunks": len(all_chunks), "message": "AEM documents indexed successfully."}
 
 
-def generate_answer(query, context_items):
-    # Format retrieved incidents and document chunks into a clearly labelled
-    # prompt. Labels help the model distinguish internal evidence sources.
-    incident_context = []
-    document_context = []
-    for item in context_items:
-        if item.get("_type") == "document":
-            document_context.append(f"[Doc: {item.get('source_file')} | chunk {item.get('chunk_index')}]\n{item.get('content', '')}")
-        else:
-            incident_context.append(
-                f"[{item.get('number')}] {item.get('short_description')}\n"
-                f"Description: {item.get('description', '')}\n"
-                f"State: {item.get('state')} | Priority: {item.get('priority')} | Assigned: {item.get('assigned_to')}\n"
-                f"Resolution: {item.get('close_notes', 'N/A')}"
-            )
+def infer_query_filters(query):
+    query_lower = query.lower()
+    filters = {}
+    preferred = {}
 
-    context = ""
-    if incident_context:
-        context += "INCIDENT CONTEXT:\n" + "\n\n".join(incident_context) + "\n\n"
-    if document_context:
-        context += "AEM DOCUMENTATION CONTEXT:\n" + "\n\n".join(document_context)
+    incident_match = re.search(r"\bINC\d{5,}\b", query, re.IGNORECASE)
+    if incident_match:
+        filters["number"] = incident_match.group(0).upper()
 
+    version_match = re.search(r"\b(?:aem\s*)?(6\.5(?:\.\d+)?|cloud|as a cloud service)\b", query_lower)
+    if version_match:
+        filters["aem_version"] = version_match.group(1)
+
+    detected_domains = []
+    for domain in KNOWN_DOMAINS:
+        if domain in query_lower:
+            detected_domains.append(domain)
+    for alias, domain in DOMAIN_ALIASES.items():
+        if alias in query_lower and domain not in detected_domains:
+            detected_domains.append(domain)
+    if detected_domains:
+        preferred["domain"] = detected_domains
+
+    detected_topics = []
+    for topic, aliases in TOPIC_ALIASES.items():
+        if any(alias in query_lower for alias in aliases):
+            detected_topics.append(topic)
+    if detected_topics:
+        preferred["topic"] = detected_topics
+
+    environments = [value for value in ("author", "publish", "dispatcher", "cdn") if value in query_lower]
+    if environments:
+        preferred["environment"] = environments
+
+    error_codes = re.findall(r"\b(?:HTTP\s*)?(?:4\d{2}|5\d{2})\b", query_lower)
+    if error_codes:
+        preferred["error_code"] = error_codes
+
+    return filters, preferred
+
+
+def search_for_query(query, top_k):
+    filters, preferred = infer_query_filters(query)
+    query_vector = embed_texts([query])
+
+    # Exact incident IDs are hard constraints. Inferred domain/topic values
+    # are preferences so ambiguous questions do not lose relevant evidence.
+    exact_matches = store.search(query_vector, top_k=top_k, filters=filters)
+    if filters and exact_matches:
+        return exact_matches, filters, preferred, False
+
+    preferred_matches = store.search(query_vector, top_k=top_k, preferred=preferred)
+    if preferred_matches:
+        return preferred_matches, filters, preferred, True
+
+    broad_matches = store.search(query_vector, top_k=top_k)
+    return broad_matches, filters, preferred, True
+
+
+def format_source_context(item):
+    if item.get("_type") == "document":
+        return (
+            f"[Document: {item.get('source_file')}]\n"
+            f"Path: {item.get('relative_path', item.get('source_file'))}\n"
+            f"Domain: {item.get('domain', 'unknown')} | Topic: {item.get('topic', 'unknown')} | "
+            f"Subtopic: {item.get('subtopic', 'unknown')}\n"
+            f"Format: {item.get('file_format', 'unknown')} | Version: {item.get('aem_version', 'unknown')} | "
+            f"Environment: {item.get('environment', 'general')}\n"
+            f"Content:\n{item.get('content', '')}"
+        )
+    return (
+        f"[ServiceNow incident: {item.get('number')}]\n"
+        f"Short description: {item.get('short_description', '')}\n"
+        f"Description: {item.get('description', '')}\n"
+        f"State: {item.get('state')} | Priority: {item.get('priority')} | Assigned: {item.get('assigned_to')}\n"
+        f"Resolution: {item.get('close_notes', 'N/A')}"
+    )
+
+
+def generate_answer(query, context_items, filters=None, preferred=None, fallback_used=False):
+    context = "\n\n".join(format_source_context(item) for item in context_items)
+    retrieval_note = (
+        f"Inferred retrieval preferences: {preferred}. Applied exact filters: {filters}. "
+        f"Broad fallback used: {fallback_used}.\n\n"
+    )
     prompt = (
         "You are AIVISH, an AI assistant specialized in ServiceNow incident resolution and AEM best practices. "
         "Follow these AIVISH operating instructions:\n" + SKILL + "\n\n"
-        "Use only the context below. If it does not contain the answer, say so honestly. Reference incident "
-        "numbers and document names when used.\n\nCONTEXT:\n" + context + "\n\nQUESTION: " + query + "\n\nANSWER:"
+        "Use only the retrieved evidence below and the user's question. Do not invent facts. "
+        "Separate confirmed facts from hypotheses. If evidence is insufficient, say so honestly. "
+        "Reference incident numbers and document paths when used.\n\n"
+        + retrieval_note + "RETRIEVED EVIDENCE:\n" + context
+        + "\n\nQUESTION: " + query + "\n\nANSWER:"
     )
 
     try:
@@ -325,14 +449,17 @@ def generate_answer(query, context_items):
 
 @app.get("/health")
 def health():
-    # The UI polls this endpoint to show whether the backend is online and how
-    # many incidents and document chunks are currently indexed.
-    return {"status": "ok", "total_indexed": store.count(), "incidents_indexed": store.count_by_type("incident"), "documents_indexed": store.count_by_type("document"), "model": OLLAMA_MODEL}
+    return {
+        "status": "ok",
+        "total_indexed": store.count(),
+        "incidents_indexed": store.count_by_type("incident"),
+        "documents_indexed": store.count_by_type("document"),
+        "model": OLLAMA_MODEL,
+    }
 
 
 @app.post("/sync")
 def sync_incidents(request: SyncRequest):
-    # Rebuild only the incident portion of the index while preserving AEM data.
     incidents = fetch_servicenow_incidents(limit=request.limit, days_back=request.days_back)
     if not incidents:
         return {"synced": 0, "message": "No incidents returned from ServiceNow."}
@@ -347,28 +474,40 @@ def sync_incidents(request: SyncRequest):
 
 @app.post("/ingest_docs")
 def ingest_docs(request: IngestDocsRequest):
-    # Ingesting is deliberately explicit so a colleague controls when local
-    # documents are added or refreshed in the index.
     return ingest_documents_from_folder(request.folder)
 
 
 @app.post("/query")
 def query_rag(request: QueryRequest):
-    # Search both indexed source types, generate an answer from the matches,
-    # and return the evidence separately so the UI can render source cards.
     if store.count() == 0:
-        return {"answer": "No incidents or documents indexed yet. Run Sync ServiceNow and/or Ingest AEM Documents first.", "incidents": [], "documents": []}
+        return {
+            "answer": "No incidents or documents indexed yet. Run Sync ServiceNow and/or Ingest AEM Documents first.",
+            "incidents": [],
+            "documents": [],
+        }
 
-    matches = store.search(embed_texts([request.query]), top_k=request.top_k)
-    answer = generate_answer(request.query, matches)
+    matches, filters, preferred, fallback_used = search_for_query(request.query, request.top_k)
+    answer = generate_answer(request.query, matches, filters, preferred, fallback_used)
     incidents = []
     documents = []
     for item in matches:
         if item.get("_type") == "document":
             preview = item.get("content", "")
-            documents.append({"source_file": item.get("source_file"), "chunk_index": item.get("chunk_index"), "preview": preview[:200] + ("..." if len(preview) > 200 else "")})
+            documents.append({
+                "source_file": item.get("source_file"),
+                "chunk_index": item.get("chunk_index"),
+                "preview": preview[:200] + ("..." if len(preview) > 200 else ""),
+            })
         else:
-            incidents.append({"number": item.get("number"), "short_description": item.get("short_description"), "description": item.get("description"), "state": item.get("state"), "priority": item.get("priority"), "assigned_to": item.get("assigned_to"), "opened_at": item.get("opened_at")})
+            incidents.append({
+                "number": item.get("number"),
+                "short_description": item.get("short_description"),
+                "description": item.get("description"),
+                "state": item.get("state"),
+                "priority": item.get("priority"),
+                "assigned_to": item.get("assigned_to"),
+                "opened_at": item.get("opened_at"),
+            })
     return {"answer": answer, "incidents": incidents, "documents": documents}
 
 
