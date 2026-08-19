@@ -1,160 +1,277 @@
-# AIVISH — ServiceNow Incident + AEM RAG
+AIVISH — ServiceNow + AEM Incident RAG
+AIVISH is a local retrieval-augmented generation (RAG) assistant for investigating AEM-related issues. It combines ServiceNow incident history with AEM documentation, retrieves relevant evidence, and asks a local Ollama model to produce a grounded answer.
 
-AIVISH is a local retrieval-augmented generation (RAG) assistant for investigating AEM-related issues. It combines ServiceNow incident history with AEM documentation, retrieves relevant context, and asks a local Ollama model to produce a grounded answer.
+The backend also uses metadata derived from the AEM document folder hierarchy. Query-time preferences help the retriever prioritize relevant domains, topics, environments, and incident records while retaining a broad-search fallback.
 
-## How it works
-
-```text
+How it works
+text
 AEM documents ─┐
-               ├─ extract text → split into chunks → create embeddings → FAISS index
+               ├─ extract text → split into chunks → attach metadata → embeddings → FAISS index
 ServiceNow ────┘
 
-User question → retrieve similar incidents/documents → build context → Ollama answer
-```
+User question → infer exact constraints and topic preferences → retrieve evidence
+              → fallback if necessary → build context → Ollama answer
+The green web UI runs on port 5500. The FastAPI backend runs on port 8000.
 
-The green web UI runs on port `5500`. The FastAPI backend runs on port `8000`.
+Requirements
+Python 3.10–3.13 is recommended for the current dependency set.
 
-## Requirements
+Git.
 
-- Python 3.10–3.13 is recommended for the current dependency set.
-- Git.
-- Ollama with the configured model.
-- Access to the ServiceNow instance if incident sync is required.
-- AEM documents in the `aem_docs` folder.
+Ollama with the configured model.
 
-## First-time setup
+Access to the ServiceNow instance if incident sync is required.
 
-```bash
+AEM documents in the aem_docs folder.
+
+First-time setup
+bash
 git clone https://github.com/vishnuVR1/AIVISH-ServiceNow-RAG.git
 cd AIVISH-ServiceNow-RAG
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-```
-
 The virtual environment is created locally and should not be committed. It keeps AIVISH dependencies separate from other Python projects.
 
-## Environment configuration
+Environment configuration
+Create a local .env file in the project directory:
 
-Create a local `.env` file in the project directory:
-
-```dotenv
+text
 SN_INSTANCE=your-instance.service-now.com
 SN_USERNAME=your-servicenow-username
 SN_PASSWORD=your-servicenow-password
 OLLAMA_MODEL=llama3.1
 OLLAMA_URL=http://127.0.0.1:11434/api/generate
-```
+Never commit .env, passwords, tokens, or other credentials. The repository .gitignore excludes local secrets and generated data.
 
-Never commit `.env`, passwords, tokens, or other credentials. The repository `.gitignore` excludes local secrets and generated data.
+Start AIVISH
+The portable startup script detects the folder where it lives and uses .venv:
 
-## Start AIVISH
-
-The portable startup script detects the folder where it lives and uses `.venv`:
-
-```bash
+bash
 chmod +x start_aivish.command
 ./start_aivish.command
-```
-
 Or start each service manually.
 
 Terminal 1 — Ollama:
 
-```bash
+bash
 ollama serve
-```
-
 Terminal 2 — backend:
 
-```bash
+bash
 source .venv/bin/activate
 python -m uvicorn main:app --host 127.0.0.1 --port 8000
-```
-
 Terminal 3 — original green UI:
 
-```bash
+bash
 python3 -m http.server 5500 --bind 127.0.0.1 --directory .
-```
-
 Open the UI at:
 
-```text
+text
 http://127.0.0.1:5500/index.html
-```
-
 The backend health endpoint is:
 
-```text
+text
 http://127.0.0.1:8000/health
-```
+AEM document organization
+Organize documents under aem_docs by broad knowledge domain:
 
-Do not use the FastAPI root as the UI when running the original frontend. The frontend calls the API at `http://127.0.0.1:8000`.
+text
+aem_docs/
+├── foundation/
+├── sites/
+├── assets/
+├── forms/
+├── analytics/
+├── development/
+├── delivery/
+├── operations/
+├── incidents/
+├── releases/
+└── reference/
+Recommended meanings:
 
-## Data operations
+Folder	Typical content
+foundation	Architecture, security, permissions, configuration, users, and groups
+sites	Authoring, components, templates, Content Fragments, Experience Fragments, workflows, replication, and publishing
+assets	Asset authoring, metadata, renditions, collections, Dynamic Media, and asset workflows
+forms	Adaptive Forms, submissions, Document of Record, workflows, and integrations
+analytics	Tracking, Adobe Analytics, customer data, and reporting
+development	Sling Models, servlets, OSGi, schedulers, client libraries, testing, and deployment
+delivery	Publish, Dispatcher, caching, CDN, redirects, and performance
+operations	Monitoring, logs, upgrades, backups, and troubleshooting
+incidents	Resolved incidents, known errors, workarounds, and RCA material
+releases	Release notes, change records, deployment notes, and upgrade guidance
+reference	FAQs, glossaries, API references, and approved runbooks
+Keep the hierarchy manageable. Use metadata for details such as ownership, version, audience, approval, and application name rather than creating very deep folder trees.
 
-### Ingest AEM documents
+Existing root-level documents remain searchable. Move them gradually into the appropriate folders, then re-ingest the documents.
 
-Place PDF, DOCX, TXT, or Markdown files in `aem_docs`, then use the UI's **Ingest AEM Documents** button. The equivalent API request is:
+Metadata captured during ingestion
+For each document chunk, the backend records metadata such as:
 
-```bash
+text
+source_file
+relative_path
+domain
+topic
+subtopic
+file_format
+document_type
+aem_version
+environment
+source_authority
+approval_status
+chunk_index
+content
+For example:
+
+text
+aem_docs/delivery/dispatcher/cache-guide.pdf
+becomes approximately:
+
+text
+domain: delivery
+topic: dispatcher
+subtopic: cache
+file_format: pdf
+Root-level or incomplete paths use safe defaults such as uncategorized, general, unknown, or unclassified. The system does not assume that every document is official, approved, production-specific, or version-specific.
+
+Query-time retrieval
+AIVISH uses semantic similarity together with metadata preferences.
+
+Exact constraints
+Explicit identifiers and constraints receive stronger treatment:
+
+ServiceNow incident numbers such as INC0012345.
+
+Explicit AEM versions such as AEM 6.5.
+
+Explicit environments such as Author, Publish, Dispatcher, or CDN.
+
+Exact HTTP status codes, error messages, paths, and URLs.
+
+Inferred preferences
+The backend can infer preferred areas from natural language:
+
+text
+Question: Why is my page returning 404 after activation?
+
+Preferred areas:
+- sites/publishing
+- delivery/dispatcher
+- operations/troubleshooting
+- incidents/resolved
+- releases
+These inferred categories are preferences rather than strict exclusions. This prevents an incorrect classification from hiding the correct evidence.
+
+Fallback retrieval
+The retrieval process is:
+
+text
+1. Apply explicit hard constraints.
+2. Prefer matching domains, topics, and environments.
+3. Search the preferred candidates.
+4. Broaden the search if there are too few useful results.
+5. Tell the model that fallback retrieval was used.
+A filtered search returning no results does not prove that no evidence exists. AIVISH broadens the search to related content when necessary.
+
+Data operations
+Ingest AEM documents
+Place PDF, DOCX, TXT, or Markdown files in the appropriate aem_docs subfolder, then use the UI's Ingest AEM Documents button. The equivalent API request is:
+
+bash
 curl -X POST http://127.0.0.1:8000/ingest_docs \
   -H 'Content-Type: application/json' \
   -d '{"folder":"aem_docs"}'
-```
+The ingestion process searches recursively, so files inside the concept-based subfolders are included.
 
-### Sync ServiceNow incidents
+Re-ingest after organization changes
+The FAISS index stores metadata at the time of ingestion. Moving or renaming a document does not automatically update existing vectors. Re-ingest after:
 
-Set the ServiceNow values in `.env`, then use **Sync ServiceNow** in the UI. The equivalent API request is:
+Moving documents between folders.
 
-```bash
+Renaming documents.
+
+Changing folder categories.
+
+Updating metadata logic.
+
+Replacing document contents.
+
+The document re-ingestion replaces the document portion of the index while preserving the ServiceNow incident portion.
+
+Sync ServiceNow incidents
+Set the ServiceNow values in .env, then use Sync ServiceNow in the UI. The equivalent API request is:
+
+bash
 curl -X POST http://127.0.0.1:8000/sync \
   -H 'Content-Type: application/json' \
   -d '{"limit":10,"days_back":90}'
-```
-
-### Run a query
-
-```bash
+Run a query
+bash
 curl -X POST http://127.0.0.1:8000/query \
   -H 'Content-Type: application/json' \
-  -d '{"query":"How do I troubleshoot an AEM publishing issue?","top_k":8}'
-```
-
-### Check index health
-
-```bash
+  -d '{"query":"Why is an AEM page returning 404 after activation?","top_k":8}'
+Check index health
+bash
 curl http://127.0.0.1:8000/health
-```
-
 The response reports the number of indexed incident records and AEM document chunks.
 
-## Important folders
+Example questions
+text
+Why is my AEM page returning 404 after activation?
+text
+How do I create a Content Fragment?
+text
+Why is an asset missing metadata?
+text
+What caused INC0012345?
+For exact incident questions, AIVISH prioritizes the incident number and then uses related resolution notes, similar incidents, release notes, and AEM documentation.
 
-```text
+Important folders
+text
 main.py              FastAPI backend and RAG pipeline
+skill.md             Model behavior and evidence rules
 index.html           Original green AIVISH UI
 style.css            Original UI styling
 app.js               Browser behavior and API calls
 start_aivish.command Portable local startup script
 requirements.txt     Python dependencies
-aem_docs/            Source AEM documents
+aem_docs/            Source AEM documents organized by domain
 aivish_data/         Generated FAISS index and metadata; not committed
-```
+Troubleshooting
+ModuleNotFoundError: activate .venv and run python -m pip install -r requirements.txt.
 
-## Troubleshooting
+Backend offline in the UI: check curl http://127.0.0.1:8000/health and confirm the UI is opened from port 5500.
 
-- `ModuleNotFoundError`: activate `.venv` and run `python -m pip install -r requirements.txt`.
-- Backend offline in the UI: check `curl http://127.0.0.1:8000/health` and confirm the UI is opened from port `5500`.
-- CSS or JavaScript returns 404: start `python3 -m http.server 5500 --directory .` from the project directory.
-- No query results: ingest AEM documents and/or sync ServiceNow incidents first.
-- Ollama connection error: start `ollama serve` and confirm the selected model is available.
-- ServiceNow sync error: verify `.env`, network access, API permissions, and the instance hostname.
+CSS or JavaScript returns 404: start python3 -m http.server 5500 --directory . from the project directory.
 
-## Backups and safe changes
+No query results: ingest AEM documents and/or sync ServiceNow incidents first.
 
-Keep the downloaded stable ZIP backup outside the working directory. Before changing code, copy or archive the current project. Make small changes and test `/health`, `/ingest_docs`, `/sync`, and `/query` individually before changing the UI or adding chat behavior.
+Answers appear unrelated: confirm files are in the correct concept folder and re-ingest the documents.
 
-Do not commit `.env`, `.venv`, `venv`, `aivish_data`, logs, or private source material unless your organization explicitly requires it.
+A filtered question finds nothing: check whether the folder topic matches the question; the backend should broaden its search when possible.
+
+Ollama connection error: start ollama serve and confirm the selected model is available.
+
+ServiceNow sync error: verify .env, network access, API permissions, and the instance hostname.
+
+Metadata appears as uncategorized: the file is probably still directly under aem_docs; move it into a concept folder and re-ingest.
+
+Backups and safe changes
+Keep the downloaded stable ZIP backup outside the working directory. Before changing code, copy or archive the current project. Make small changes and test /health, /ingest_docs, /sync, and /query individually before changing the UI or adding chat behavior.
+
+Do not commit .env, .venv, venv, aivish_data, logs, or private source material unless your organization explicitly requires it.
+
+UI compatibility
+The metadata-aware retrieval changes are backend changes. The existing green UI remains compatible because the /query response continues to contain:
+
+json
+{
+  "answer": "...",
+  "incidents": [],
+  "documents": []
+}
+The UI files do not need to change unless you later want to display retrieval filters, source paths, confidence, or fallback status as new visible controls.
