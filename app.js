@@ -1,4 +1,4 @@
-const API_BASE = "http://127.0.0.1:8000";
+const API_BASE = "http://127.0.0.1:8000"; 
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -11,7 +11,7 @@ function escapeHtml(value) {
   div.textContent = value ?? "";
   return div.innerHTML;
 }
-
+// Utility function to show status messages
 function showStatus(message, type = "info") {
   const element = $("statusMessage");
   element.textContent = message;
@@ -42,7 +42,7 @@ function addHistory(query) {
   localStorage.setItem("aivish_history", JSON.stringify(state.history));
   renderHistory();
 }
-
+// New functionality added after the initial code: a function to reset the search input and results area
 function startNewSearch() {
   $("searchInput").value = "";
   $("resultsArea").innerHTML = "";
@@ -108,7 +108,7 @@ async function syncServiceNow() {
     showStatus(`ServiceNow sync failed: ${error.message}`, "error");
   }
 }
-
+// Function to ingest AEM documents 
 async function ingestDocuments() {
   const folder = $("docsFolder").value.trim() || "aem_docs";
   showStatus("Ingesting AEM documents...", "info");
@@ -122,7 +122,7 @@ async function ingestDocuments() {
     showStatus(`Document ingestion failed: ${error.message}`, "error");
   }
 }
-
+//
 async function loadHealth() {
   try {
     const response = await fetch(`${API_BASE}/health`);
