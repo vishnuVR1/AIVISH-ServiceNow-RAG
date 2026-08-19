@@ -45,6 +45,21 @@ DOCS_DIR = BASE_DIR / "aem_docs"
 DOCS_DIR.mkdir(exist_ok=True)
 INDEX_PATH = DATA_DIR / "faiss.index"
 META_PATH = DATA_DIR / "meta.pkl"
+SKILL_PATH = BASE_DIR / "skill.md"
+
+
+def load_skill():
+    # Load the human-readable operating instructions without failing backend
+    # startup if the optional skill file is temporarily unavailable.
+    try:
+        return SKILL_PATH.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+# Load the skill once at startup. It is included in each Ollama prompt while
+# the API response structure and existing UI remain unchanged.
+SKILL = load_skill()
 
 # This compact embedding model is used for both documents and user questions.
 # Both must use the same model so their vectors can be compared meaningfully.
@@ -293,6 +308,7 @@ def generate_answer(query, context_items):
 
     prompt = (
         "You are AIVISH, an AI assistant specialized in ServiceNow incident resolution and AEM best practices. "
+        "Follow these AIVISH operating instructions:\n" + SKILL + "\n\n"
         "Use only the context below. If it does not contain the answer, say so honestly. Reference incident "
         "numbers and document names when used.\n\nCONTEXT:\n" + context + "\n\nQUESTION: " + query + "\n\nANSWER:"
     )
