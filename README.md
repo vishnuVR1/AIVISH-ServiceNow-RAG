@@ -1,4 +1,4 @@
-# AIVISH — ServiceNow + AEM Incident RAG
+# AIVISH — ServiceNow Incident + AEM RAG
 
 AIVISH is a local retrieval-augmented generation (RAG) assistant for investigating AEM-related issues. It combines ServiceNow incident history with AEM documentation, retrieves relevant context, and asks a local Ollama model to produce a grounded answer.
 
