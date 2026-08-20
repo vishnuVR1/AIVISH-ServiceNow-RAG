@@ -4,6 +4,7 @@ servers:
     transport: streamable_http
     url_env: SERVICENOW_MCP_URL
     token_env: SERVICENOW_MCP_TOKEN
+    auth_type: bearer
     timeout_seconds: 30
     allowed_tools:
       - search_incidents
@@ -12,3 +13,34 @@ servers:
       - get_problem
       - search_changes
       - get_change
+
+  aem:
+    enabled: false
+    transport: streamable_http
+    url_env: AEM_MCP_URL
+    token_env: AEM_MCP_TOKEN
+    auth_type: bearer
+    timeout_seconds: 30
+    allowed_tools:
+      - search_pages
+      - get_page
+      - search_content_fragments
+      - get_content_fragment
+      - search_assets
+      - get_asset
+
+  ado:
+    enabled: false
+    transport: streamable_http
+    url_env: ADO_MCP_URL
+    token_env: ADO_MCP_TOKEN
+    auth_type: bearer
+    timeout_seconds: 30
+    allowed_tools:
+      - search_work_items
+      - get_work_item
+      - search_builds
+      - get_build
+      - search_releases
+      - get_release
+      - search_wiki

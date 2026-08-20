@@ -36,7 +36,9 @@ class MCPClientManager:
         else:
             if not server.url:
                 raise ValueError(f"HTTP server '{server.name}' requires URL")
-            headers = {"Authorization": f"Bearer {server.token}"} if server.token else None
+            headers = None
+            if server.auth_type == "bearer" and server.token:
+                headers = {"Authorization": f"Bearer {server.token}"}
             context = streamable_http_client(server.url, headers=headers)
             read_stream, write_stream, _ = await context.__aenter__()
         session = ClientSession(read_stream, write_stream)

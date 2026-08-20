@@ -15,6 +15,7 @@ class MCPServerConfig:
     transport: str = "streamable_http"
     url: str | None = None
     token: str | None = None
+    auth_type: str = "bearer"
     command: str | None = None
     args: tuple[str, ...] = ()
     timeout_seconds: float = 30.0
@@ -43,10 +44,8 @@ def load_mcp_config(path: str | Path = "config/mcp_servers.yaml") -> MCPConfig:
     config_path = Path(path)
     if not config_path.exists():
         return MCPConfig()
-
     with config_path.open("r", encoding="utf-8") as handle:
         document = yaml.safe_load(handle) or {}
-
     servers: dict[str, MCPServerConfig] = {}
     for name, raw in (document.get("servers") or {}).items():
         if not isinstance(raw, dict):
@@ -54,17 +53,19 @@ def load_mcp_config(path: str | Path = "config/mcp_servers.yaml") -> MCPConfig:
         transport = str(raw.get("transport", "streamable_http")).lower()
         if transport not in {"streamable_http", "stdio"}:
             raise ValueError(f"Unsupported transport for '{name}': {transport}")
+        auth_type = str(raw.get("auth_type", "bearer")).lower()
+        if auth_type not in {"none", "bearer", "oauth"}:
+            raise ValueError(f"Unsupported auth_type for '{name}': {auth_type}")
         timeout = float(raw.get("timeout_seconds", 30))
         if timeout <= 0:
             raise ValueError(f"timeout_seconds must be positive for '{name}'")
-        url = _env_value(raw.get("url")) or _required_env(raw, "url_env")
-        token = _env_value(raw.get("token")) or _required_env(raw, "token_env")
         servers[name] = MCPServerConfig(
             name=name,
             enabled=bool(raw.get("enabled", False)),
             transport=transport,
-            url=url,
-            token=token,
+            url=_env_value(raw.get("url")) or _required_env(raw, "url_env"),
+            token=_env_value(raw.get("token")) or _required_env(raw, "token_env"),
+            auth_type=auth_type,
             command=raw.get("command"),
             args=tuple(str(item) for item in raw.get("args", [])),
             timeout_seconds=timeout,
