@@ -1,7 +1,7 @@
 """
 AIVISH backend: local RAG plus optional read-only MCP retrieval.
 
-This is the user's main.py with MCP integrated while preserving the existing
+This is the Vishnu's main.py with MCP integrated while preserving the existing
 FAISS, ServiceNow REST, Ollama, and UI-compatible API behavior.
 """
 
