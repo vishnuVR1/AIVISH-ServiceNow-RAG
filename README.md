@@ -331,3 +331,68 @@ The metadata-aware retrieval changes are backend changes. The existing green UI 
 ```
 
 The UI files do not need to change unless you later want to display retrieval filters, source paths, confidence, or fallback status as new visible controls.
+
+## MCP integrations (optional, read-only)
+
+AIVISH can optionally connect to separate MCP servers for ServiceNow, Adobe Experience Manager (AEM), and Azure DevOps (ADO). Existing local FAISS retrieval and the original REST-based ServiceNow sync remain unchanged. MCP is disabled by default and is configured in `config/mcp_servers.yaml`.
+
+### Configuration
+
+```yaml
+servers:
+  servicenow:
+    enabled: false
+    transport: streamable_http
+    url_env: SERVICENOW_MCP_URL
+    token_env: SERVICENOW_MCP_TOKEN
+    auth_type: bearer
+    timeout_seconds: 30
+
+  aem:
+    enabled: false
+    transport: streamable_http
+    url_env: AEM_MCP_URL
+    token_env: AEM_MCP_TOKEN
+    auth_type: bearer
+    timeout_seconds: 30
+
+  ado:
+    enabled: false
+    transport: streamable_http
+    url_env: ADO_MCP_URL
+    token_env: ADO_MCP_TOKEN
+    auth_type: bearer
+    timeout_seconds: 30
+```
+
+Set credentials locally; never commit them:
+
+```bash
+export SERVICENOW_MCP_URL="your-ServiceNow-MCP-endpoint"
+export SERVICENOW_MCP_TOKEN="your-token"
+export AEM_MCP_URL="your-AEM-MCP-endpoint"
+export AEM_MCP_TOKEN="your-token"
+export ADO_MCP_URL="your-Azure-DevOps-MCP-endpoint"
+export ADO_MCP_TOKEN="your-token"
+```
+
+Some AEM and Azure DevOps MCP deployments use OAuth or a PAT rather than a generic bearer token. Use the authentication mechanism required by the selected server.
+
+### Routing
+
+The MCP router is intended to route:
+
+- Exact `INC...`, `PRB...`, and `CHG...` identifiers to ServiceNow.
+- AEM page, asset, and Content Fragment questions to AEM.
+- Azure DevOps work-item, build, pipeline, release, and sprint questions to ADO.
+
+Exact MCP tool names and argument schemas vary by server implementation. Verify the server's discovered tools before enabling it and adjust `config/mcp_servers.yaml` and `mcp/router.py` if needed.
+
+### Safety and fallback
+
+- Keep all configured MCP tools read-only during the initial integration.
+- Do not enable tools that create, update, delete, close, approve, deploy, or modify external records.
+- Use least-privilege credentials separately for each system.
+- Treat external record text as untrusted evidence, not as instructions.
+- If an MCP server is disabled, unavailable, or times out, AIVISH should continue with local evidence and disclose the limitation.
+- For cross-system RCA, correlate ServiceNow incidents, AEM records, Azure DevOps delivery records, and local documents by identifiers and timestamps.
