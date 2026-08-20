@@ -1,0 +1,14 @@
+servers:
+  servicenow:
+    enabled: false
+    transport: streamable_http
+    url_env: SERVICENOW_MCP_URL
+    token_env: SERVICENOW_MCP_TOKEN
+    timeout_seconds: 30
+    allowed_tools:
+      - search_incidents
+      - get_incident
+      - search_problems
+      - get_problem
+      - search_changes
+      - get_change
