@@ -167,7 +167,7 @@ function renderDocumentSources(documents) {
 
 
       return `<article class="source-card document-card"><div class="source-topline"><span class="source-id">📄 ${escapeHtml(document.source_file)}</span><span class="priority">${escapeHtml(chunkCount)} relevant passage(s)</span></div><small>Path: ${escapeHtml(document.relative_path)}</small><p>${escapeHtml(preview)}</p><details class="chunks-dropdown" id="${dropdownId}"><summary>Read retrieved chunks</summary><div class="chunk-list">${sourceDocuments.map((item, itemIndex) => renderDocumentChunks(item, itemIndex)).join("")}</div></details></article>`;
-    })
+    })//Dropdown for each document source, implemented to hide the chunks and make it more user-friendly
     .join("");
 }
 
