@@ -1,4 +1,3 @@
-
 <!doctype html>
 <html lang="en">
 <head>
@@ -57,6 +56,7 @@
         <h3>Index Status</h3>
         <p>ServiceNow incidents indexed: <strong id="incidentCount">0</strong></p>
         <p>AEM document chunks indexed: <strong id="documentCount">0</strong></p>
+        <p>MCP servers enabled: <strong id="mcpServerCount">0</strong></p>
         <button id="healthBtn" class="secondary-button">Refresh Status</button>
       </section>
 
@@ -76,7 +76,7 @@
 
       <section class="search-section">
         <div class="search-box">
-          <input id="searchInput" type="search" placeholder="search for an incident,bug,AEM component, error, or resolution..." autocomplete="off">
+          <input id="searchInput" type="search" placeholder="search for an incident,bug,AEM component,error,or resolution..." autocomplete="off">
           <button id="searchBtn" class="search-button" aria-label="Search">⌕</button>
         </div>
         <div class="quick-chips">
@@ -92,9 +92,28 @@
         <div class="metric-card"><span>Knowledge sources</span><strong id="documentMetric">ServiceNow + AEM</strong></div>
       </section>
 
-      <div id="loading" class="loading hidden"><span class="spinner"></span>AIVISH is retrieving context and generating an answer...</div>
-      <div id="statusMessage" class="status-message"></div>
+      <div id="loading" class="loading hidden" role="status" aria-live="polite"><span class="spinner"></span>AIVISH is retrieving context and generating an answer...</div>
+      <div id="statusMessage" class="status-message" role="status" aria-live="polite"></div>
+
       <section id="resultsArea" class="results-area"></section>
+
+      <section id="chatPanel" class="chat-panel hidden" aria-label="AIVISH conversation">
+        <div class="chat-header">
+          <div>
+            <h2>Continue this investigation</h2>
+            <p>Ask a follow-up question about the current result.</p>
+          </div>
+          <button id="clearChatBtn" class="secondary-button" type="button">Clear Chat</button>
+        </div>
+
+        <div id="chatMessages" class="chat-messages" aria-live="polite" aria-relevant="additions"></div>
+
+        <form id="followUpForm" class="follow-up-form">
+          <label class="sr-only" for="followUpInput">Ask a follow-up question</label>
+          <textarea id="followUpInput" rows="2" maxlength="4000" placeholder="Ask a follow-up about this result..."></textarea>
+          <button id="followUpSubmit" class="search-button" type="submit">Ask</button>
+        </form>
+      </section>
     </main>
   </div>
 
