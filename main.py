@@ -60,14 +60,7 @@ embedder = SentenceTransformer(EMBED_MODEL_NAME)
 EMBED_DIM = embedder.get_sentence_embedding_dimension()
 CHUNK_SIZE = 800
 CHUNK_OVERLAP = 150
-SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".html",
-    ".css",
-    ".scss",
-    ".xml",
-    ".json",
-    ".yaml",
-    ".yml",
-    ".js"}
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
 
 KNOWN_DOMAINS = {
     "foundation",
@@ -817,7 +810,7 @@ def generate_answer(
                 "prompt": prompt,
                 "stream": False,
             },
-            timeout=120,
+            timeout=300,
         )
 
         response.raise_for_status()
