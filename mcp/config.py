@@ -54,7 +54,7 @@ def load_mcp_config(path: str | Path = "config/mcp_servers.yaml") -> MCPConfig:
         if transport not in {"streamable_http", "stdio"}:
             raise ValueError(f"Unsupported transport for '{name}': {transport}")
         auth_type = str(raw.get("auth_type", "bearer")).lower()
-        if auth_type not in {"none", "bearer", "oauth"}:
+        if auth_type not in {"none", "bearer", "basic", "oauth"}:
             raise ValueError(f"Unsupported auth_type for '{name}': {auth_type}")
         timeout = float(raw.get("timeout_seconds", 30))
         if timeout <= 0:

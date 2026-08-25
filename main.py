@@ -25,9 +25,11 @@ from sentence_transformers import SentenceTransformer
 from pypdf import PdfReader
 import docx
 
+from ado.client import ADOClient
 from mcp import MCPClientManager, MCPRouter, load_mcp_config
+from mcp.normalizer import normalize_mcp_result
 
-load_dotenv()
+load_dotenv(override=True)
 
 SN_INSTANCE = os.getenv("SN_INSTANCE", "")
 SN_USERNAME = os.getenv("SN_USERNAME", "")
@@ -118,14 +120,16 @@ TOPIC_ALIASES = {
 
 mcp_manager = None
 mcp_router = None
+ado_client = None
 
 
 @asynccontextmanager
 async def lifespan(_app):
-    global mcp_manager, mcp_router
+    global mcp_manager, mcp_router, ado_client
 
     mcp_manager = None
     mcp_router = None
+    ado_client = None
 
     try:
         mcp_config = load_mcp_config(MCP_CONFIG_PATH)
@@ -134,6 +138,16 @@ async def lifespan(_app):
         print("MCP manager initialized.")
     except Exception as error:
         print(f"MCP initialization skipped: {error}")
+
+    try:
+        ado_client = ADOClient(
+            organization_url=os.getenv("AZDO_ORG_URL") or os.getenv("AZDO_MCP_URL", ""),
+            pat=os.getenv("AZDO_PAT") or os.getenv("AZDO_MCP_TOKEN", ""),
+            project=os.getenv("AZDO_PROJECT", ""),
+        )
+        print("Azure DevOps REST client initialized.")
+    except ValueError as error:
+        print(f"Azure DevOps REST client skipped: {error}")
 
     try:
         yield
@@ -924,15 +938,29 @@ async def query_rag(request: QueryRequest):
     mcp_error = None
 
     if mcp_router:
-        mcp_result = await mcp_router.retrieve(
-            request.query
-        )
-        mcp_evidence = mcp_result.get(
-            "evidence",
-            [],
-        )
-        mcp_route = mcp_result.get("route")
-        mcp_error = mcp_result.get("error")
+        route = mcp_router.classify(request.query)
+        if route and route[0] == "ado" and ado_client:
+            server, tool, arguments = route
+            try:
+                ado_records = ado_client.retrieve(tool, arguments)
+                mcp_evidence = normalize_mcp_result(
+                    server,
+                    tool,
+                    ado_records,
+                    str(arguments.get("id", "")),
+                )
+                mcp_route = {"server": server, "tool": tool, "transport": "azure_devops_rest"}
+            except Exception as error:
+                mcp_route = {"server": server, "tool": tool, "transport": "azure_devops_rest"}
+                mcp_error = f"ADO REST retrieval unavailable: {error}"
+        elif route and route[0] == "ado":
+            mcp_route = {"server": route[0], "tool": route[1], "transport": "azure_devops_rest"}
+            mcp_error = "ADO REST client is not configured. Set AZDO_ORG_URL, AZDO_PAT, and AZDO_PROJECT."
+        else:
+            mcp_result = await mcp_router.retrieve(request.query)
+            mcp_evidence = mcp_result.get("evidence", [])
+            mcp_route = mcp_result.get("route")
+            mcp_error = mcp_result.get("error")
 
     combined_matches = local_matches + mcp_evidence
 

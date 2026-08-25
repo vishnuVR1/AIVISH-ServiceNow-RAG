@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from typing import Any
 
 from .config import MCPConfig, MCPServerConfig
@@ -39,6 +40,9 @@ class MCPClientManager:
             headers = None
             if server.auth_type == "bearer" and server.token:
                 headers = {"Authorization": f"Bearer {server.token}"}
+            elif server.auth_type == "basic" and server.token:
+                credentials = base64.b64encode(f":{server.token}".encode("ascii")).decode("ascii")
+                headers = {"Authorization": f"Basic {credentials}"}
             context = streamable_http_client(server.url, headers=headers)
             read_stream, write_stream, _ = await context.__aenter__()
         session = ClientSession(read_stream, write_stream)

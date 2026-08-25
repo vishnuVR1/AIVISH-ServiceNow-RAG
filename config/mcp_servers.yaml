@@ -30,11 +30,11 @@ servers:
       - get_asset
 
   ado:
-    enabled: true
+    enabled: false
     transport: streamable_http
-    url_env: https://deloittebsg.visualstudio.com
-    token_env: dQBd7J47WtjtqHkdjESIkvjZVVoFHcNUR7AWH1ZuZQeJWmyokxk3JQQJ99CHACAAAAAxJCnnAAASAZDO1r1H
-    auth_type: bearer
+    url_env: AZDO_MCP_URL
+    token_env: AZDO_MCP_TOKEN
+    auth_type: basic
     timeout_seconds: 30
     allowed_tools:
       - search_work_items

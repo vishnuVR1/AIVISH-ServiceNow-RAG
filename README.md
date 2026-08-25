@@ -376,7 +376,15 @@ export ADO_MCP_URL="your-Azure-DevOps-MCP-endpoint"
 export ADO_MCP_TOKEN="your-token"
 ```
 
-Some AEM and Azure DevOps MCP deployments use OAuth or a PAT rather than a generic bearer token. Use the authentication mechanism required by the selected server.
+For direct Azure DevOps access with a PAT, configure AIVISH with the organization URL, project, and PAT:
+
+```dotenv
+AZDO_ORG_URL=https://deloittebsg.visualstudio.com
+AZDO_PROJECT=your-project-name
+AZDO_PAT=your-pat
+```
+
+AIVISH sends the PAT using standard Basic authentication with an empty username and reads work items, builds, and releases through the Azure DevOps REST API. An MCP endpoint is not required for this direct ADO integration.
 
 ### Routing
 
