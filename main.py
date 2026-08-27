@@ -9,6 +9,7 @@ and UI-compatible behavior are preserved.
 import os
 import pickle
 import re
+from io import BytesIO
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -18,12 +19,13 @@ import requests
 import numpy as np
 import faiss
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sentence_transformers import SentenceTransformer
 from pypdf import PdfReader
 import docx
+from openpyxl import load_workbook
 
 from ado.client import ADOClient
 from mcp import MCPClientManager, MCPRouter, load_mcp_config
@@ -42,6 +44,8 @@ DATA_DIR = BASE_DIR / "aivish_data"
 DATA_DIR.mkdir(exist_ok=True)
 DOCS_DIR = BASE_DIR / "aem_docs"
 DOCS_DIR.mkdir(exist_ok=True)
+INCIDENT_UPLOAD_DIR = DOCS_DIR / "incidents"
+INCIDENT_UPLOAD_DIR.mkdir(exist_ok=True)
 INDEX_PATH = DATA_DIR / "faiss.index"
 META_PATH = DATA_DIR / "meta.pkl"
 SKILL_PATH = BASE_DIR / "skill.md"
@@ -393,6 +397,9 @@ def incident_to_text(incident):
         + ". "
         "Assigned to: "
         + str(incident.get("assigned_to", ""))
+        + ". "
+        "Assignment group: "
+        + str(incident.get("assignment_group", ""))
         + ". "
         "Category: "
         + str(incident.get("category", ""))
@@ -907,6 +914,124 @@ def sync_incidents(request: SyncRequest):
         "message": (
             "Incident index rebuilt successfully."
         ),
+    }
+
+
+INCIDENT_COLUMN_ALIASES = {
+    "number": "number",
+    "incident number": "number",
+    "short description": "short_description",
+    "short_description": "short_description",
+    "description": "description",
+    "state": "state",
+    "status": "state",
+    "priority": "priority",
+    "assigned to": "assigned_to",
+    "assigned_to": "assigned_to",
+    "assignment group": "assignment_group",
+    "assignment_group": "assignment_group",
+    "category": "category",
+    "close notes": "close_notes",
+    "close_notes": "close_notes",
+    "opened at": "opened_at",
+    "opened_at": "opened_at",
+    "created": "opened_at",
+    "sys id": "sys_id",
+    "sys_id": "sys_id",
+}
+
+
+def _normalise_column_name(value):
+    return re.sub(r"\s+", " ", str(value or "").strip().casefold())
+
+
+def _read_incidents_from_workbook(contents):
+    workbook = load_workbook(
+        filename=BytesIO(contents),
+        read_only=True,
+        data_only=True,
+    )
+    try:
+        worksheet = workbook.active
+        rows = worksheet.iter_rows(values_only=True)
+        headers = next(rows, None)
+        if not headers:
+            raise ValueError("The workbook has no header row.")
+
+        column_map = {}
+        for index, header in enumerate(headers):
+            field = INCIDENT_COLUMN_ALIASES.get(
+                _normalise_column_name(header)
+            )
+            if field and field not in column_map:
+                column_map[field] = index
+
+        if "number" not in column_map:
+            raise ValueError(
+                "The workbook must contain a Number or Incident number column."
+            )
+
+        incidents = []
+        for row in rows:
+            if not any(value not in (None, "") for value in row):
+                continue
+            incident = {
+                field: str(row[index]).strip()
+                for field, index in column_map.items()
+                if index < len(row) and row[index] not in (None, "")
+            }
+            if incident.get("number"):
+                incidents.append(incident)
+        return incidents
+    finally:
+        workbook.close()
+
+
+@app.post("/upload_incidents")
+async def upload_incidents(file: UploadFile = File(...)):
+    filename = file.filename or ""
+    if Path(filename).suffix.lower() not in {".xlsx", ".xlsm"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Upload an Excel .xlsx or .xlsm file.",
+        )
+
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+    if len(contents) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="The Excel file must be 25 MB or smaller.")
+
+    try:
+        incidents = _read_incidents_from_workbook(contents)
+    except (ValueError, KeyError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not read the Excel workbook: {error}",
+        ) from error
+
+    if not incidents:
+        raise HTTPException(
+            status_code=400,
+            detail="No incident rows were found. The existing incident index was not changed.",
+        )
+
+    stored_filename = Path(filename).name
+    stored_path = INCIDENT_UPLOAD_DIR / stored_filename
+    stored_path.write_bytes(contents)
+
+    metadata = [dict(incident, _type="incident") for incident in incidents]
+    store.replace_by_type(
+        "incident",
+        embed_texts([incident_to_text(item) for item in incidents]),
+        metadata,
+    )
+    return {
+        "synced": len(incidents),
+        "stored_file": str(stored_path.relative_to(BASE_DIR)),
+        "message": "Incident index rebuilt from the uploaded Excel file.",
     }
 
 

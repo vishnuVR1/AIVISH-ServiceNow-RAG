@@ -152,6 +152,9 @@ button { cursor: pointer; }
 .panel-section p { margin: 7px 0 12px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .panel-section label { display: block; margin: 10px 0 5px; color: var(--muted); font-size: 11px; }
 .panel-section input { width: 100%; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; outline: 0; color: var(--text); background: rgba(255,255,255,0.04); }
+.panel-section input[type="file"] { padding: 7px; color: var(--muted); cursor: pointer; }
+.panel-section input[type="file"]::file-selector-button { margin-right: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); background: rgba(31,174,92,0.12); font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; transition: 0.2s ease; }
+.panel-section input[type="file"]::file-selector-button:hover { color: var(--glow); border-color: var(--green); background: rgba(57,255,138,0.16); }
 .panel-section input:focus { border-color: var(--green); }
 .primary-button, .secondary-button { width: 100%; margin-top: 12px; padding: 10px; border-radius: 9px; font-weight: 700; transition: 0.2s ease; }
 .primary-button { border: 0; color: #03170b; background: linear-gradient(135deg, var(--glow), var(--green)); }

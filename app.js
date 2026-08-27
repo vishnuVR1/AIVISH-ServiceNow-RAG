@@ -406,6 +406,34 @@ async function syncServiceNow() {
 }
 
 
+async function uploadIncidents() {
+  const file = $("incidentFile").files[0];
+  if (!file) {
+    showStatus("Choose an Excel incident file first.", "error");
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("file", file);
+  showStatus("Uploading and indexing team incidents...", "info");
+
+  try {
+    const response = await fetch(`${API_BASE}/upload_incidents`, {
+      method: "POST",
+      body: formData,
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.detail || `HTTP ${response.status}`);
+    }
+    showStatus(`Indexed ${data.synced} team incidents.`, "success");
+    await loadHealth();
+  } catch (error) {
+    showStatus(`Incident upload failed: ${error.message}`, "error");
+  }
+}
+
+
 async function ingestDocuments() {
   const folder = $("docsFolder").value.trim() || "aem_docs";
   showStatus("Ingesting AEM documents...", "info");
@@ -478,6 +506,7 @@ $("searchInput").addEventListener("keydown", (event) => {
   }
 });
 $("syncBtn").addEventListener("click", syncServiceNow);
+$("uploadIncidentsBtn").addEventListener("click", uploadIncidents);
 $("ingestBtn").addEventListener("click", ingestDocuments);
 $("healthBtn").addEventListener("click", loadHealth);
 

@@ -238,6 +238,19 @@ The FAISS index stores metadata at the time of ingestion. Moving or renaming a d
 - Updating metadata logic.
 - Replacing document contents.
 
+### Upload team incidents from Excel
+
+When ServiceNow is accessed through SSO and no API credential is available, export the incidents assigned to your team from ServiceNow as an `.xlsx` file. The first worksheet must have a header row and a `Number` or `Incident number` column. These common columns are recognized:
+
+```text
+Number, Short description, Description, State, Priority,
+Assigned to, Assignment group, Category, Close notes, Opened at
+```
+
+Open the AIVISH controls panel, choose the Excel file under **ServiceNow Sync**, and select **Upload Incident Excel**. The accepted workbook is stored in `aem_docs/incidents` and parsed locally. It replaces the existing indexed incidents while leaving other AEM documents unchanged. An empty or invalid workbook is rejected without changing the index.
+
+The upload is a snapshot; repeat the export and upload whenever the team incident data changes. Do not upload records that your organisation does not approve for local processing.
+
 The document re-ingestion replaces the document portion of the index while preserving the ServiceNow incident portion.
 
 ### Sync ServiceNow incidents
